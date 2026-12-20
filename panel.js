@@ -27,6 +27,7 @@
   const heatTag=heat=>heat?`<span class="heat ${heat}">${heatLabel[heat]}</span>`:'';
   const days=' 一二三四五六日';
   const fmt=(score,n=3)=>Number.isFinite(score)?score.toFixed(n):'—';
+  const fmtCount=v=>Number.isInteger(v)?String(v):fmt(v,2);
   const num=(v,max,min=1)=>Math.max(min,Math.min(max,Math.floor(+v||min)));
   const short=id=>String(id).replace(/^\([^)]+\)-[^-]+-/,'');
   const pct=v=>`${(100*v).toFixed(2)}%`;
@@ -65,10 +66,10 @@
     const code=esc(c.code),lock=c.locks.length,open=$(`c-${c.code}`)?.open;
     const unavailable=c.locks.some(id=>!c.sections.some(s=>s.xkkh===id));
     return `<details class="course" id="c-${code}" style="--color:${palette[i%palette.length]}" ${open?'open':''}>
-      <summary><span class="grow">${esc(c.name)}<small>${code} · ${c.credit} 学分 · 预期 ${weight(c)}${c.selected.length?' · 教务已选':''}</small></span><span class="flag ${lock?'locked':''}">${c.loading?'读取中':c.warning?'班次不全':lock?'锁定 '+lock+' 班':c.sections.length+' 班任选'}</span></summary>
+      <summary><span class="grow">${esc(c.name)}<small>${code} · ${c.credit} 学分 · 预期 ${weight(c)}${c.selected.length?' · 教务已选 '+c.selected.length+' 志愿':''}</small></span><span class="flag ${lock?'locked':''}">${c.loading?'读取中':c.warning?'班次不全':lock?'锁定 '+lock+' 班':c.sections.length+' 班任选'}</span></summary>
       <div class="priority"><div class="row"><label class="grow"><b>心理预期</b> <input type="number" data-weight="${code}" min="0.1" max="100" step="0.1" value="${weight(c)}" aria-label="${esc(c.name)} 心理预期"></label><button data-default="${code}">按学分恢复</button></div><p>占全篮权重 ${chanceText(weight(c)/state.courses.reduce((n,v)=>n+weight(v),0))}，同时影响评分与选中率。</p></div>
       <div class="tools"><button data-unlock="${code}" ${lock?'':'disabled'}>取消锁定</button>${c.selected.length?`<button data-selected="${code}">仅已选志愿</button>`:''}<span class="grow"></span><button data-remove="${code}">移出篮子</button></div>
-      <div class="inset sub">${unavailable?'<b class="bad">锁定班次已失效，请取消锁定。</b>':c.warning?esc(c.warning):'勾选多个班时只从中选一个；全部取消即允许任意班。'}</div>
+      <div class="inset sub">${unavailable?'<b class="bad">锁定班次已失效，请取消锁定。</b>':c.warning?esc(c.warning):'每门课自动选最多 3 个志愿；勾选班次可限定候选范围，全部取消即所有班均可。同门课志愿可时间重叠，不同课所有志愿不能重叠。'}</div>
       ${c.sections.map(s=>`<div class="section ${c.locks.includes(s.xkkh)?'checked':''}"><label><input type="checkbox" data-lock="${code}" value="${esc(s.xkkh)}" ${c.locks.includes(s.xkkh)?'checked':''}>${text(s.jsxm)||'教师待定'}${c.selected.includes(s.xkkh)?'<span class="flag">已选</span>':''}</label>
       <div class="sub">${esc(short(s.xkkh))} · ${text(s.xxq)} ${text(s.sksj)||'时间待定'}</div><div class="sub">${text(s.skdd)}${s.rs?' · 余量/容量 '+text(s.rs):''}</div>
       ${chanceRow(c,s)}
@@ -85,7 +86,7 @@
   function render(){
     const cs=state.courses,credit=cs.reduce((n,c)=>n+c.credit,0);
     $('term').textContent=`${state.term}  ·  本地规划`;$('sync').disabled=state.syncing;
-    $('summary').innerHTML=`<div><strong>${cs.length}</strong> 门　<strong>${Number(credit.toFixed(2))}</strong> 学分</div><b>每门排一个班</b>`;
+    $('summary').innerHTML=`<div><strong>${cs.length}</strong> 门　<strong>${Number(credit.toFixed(2))}</strong> 学分</div><b>每门最多 3 志愿</b>`;
     const warnings=[];
     if(state.syncError)warnings.push(esc(state.syncError));
     if(state.hidden.length)warnings.push(`已忽略 ${state.hidden.map(esc).join('、')}，不会检查与它们的冲突。<button id="restore">恢复已选</button>`);
@@ -147,62 +148,80 @@
     for(const [key,ws] of times){const [d,p]=key.split(':').map(Number),k=`${weekText(ws)} 周${days[d]}`;if(!groups.has(k))groups.set(k,[]);groups.get(k).push(p)}
     return [...groups].map(([k,ps])=>`${k} 第${range(ps)}节`).join('；');
   }
-  function selected(plan){return base.courses.map((c,i)=>c.sections.find(s=>s.xkkh===plan.ids[i]))}
+  function planSections(plan){
+    return base.courses.map((c,i)=>(plan.volunteers?.[i]||[plan.ids[i]]).map(id=>c.sections.find(s=>s.xkkh===id)).filter(Boolean));
+  }
   function calendar(plan,index){
-    const secs=selected(plan),cells=new Map();let nday=5,nperiod=10;
-    const collisions=secs.map(()=>new Set());
-    for(const {a,b,slots} of plan.conflicts)for(const key of slots){collisions[a].add(key);collisions[b].add(key)}
-    secs.forEach((s,i)=>{
+    const lists=planSections(plan),cells=new Map();let nday=5,nperiod=10;
+    lists.forEach((secs,i)=>secs.forEach((s,v)=>{
       for(const key of PlannerSolver.parse(s,base.weeks).slots){
         const [w,d,p]=key.split(':').map(Number);if(week&&week!==w)continue;
         nday=Math.max(nday,d);nperiod=Math.max(nperiod,p);
         const k=`${d}:${p}`;if(!cells.has(k))cells.set(k,new Map());
-        const group=cells.get(k);if(!group.has(i))group.set(i,{ws:[],clash:false});
-        const entry=group.get(i);entry.ws.push(w);if(collisions[i].has(key))entry.clash=true;
+        const group=cells.get(k),id=`${i}:${v}`;
+        if(!group.has(id))group.set(id,{i,v,sec:s,ws:[]});
+        group.get(id).ws.push(w);
       }
-    });
-    const sig=(d,p)=>JSON.stringify([...(cells.get(`${d}:${p}`)||[])]);
+    }));
+    const signature=group=>group?JSON.stringify([...group.entries()].sort(([a],[b])=>a<b?-1:a>b?1:0).map(([id,e])=>[id,e.ws])):'';
     let body='';
     for(let p=1;p<=nperiod;p++){
       body+=`<tr><th>${p}</th>`;
       for(let d=1;d<=nday;d++){
         const group=cells.get(`${d}:${p}`);if(!group){body+='<td></td>';continue}
-        const value=sig(d,p);if(value===sig(d,p-1))continue;
-        let last=p;while(sig(d,last+1)===value)last++;
-        body+=`<td rowspan="${last-p+1}">${[...group].map(([i,{ws,clash}])=>`<div class="block ${clash?'clash':''}" style="--color:${palette[i%palette.length]}" title="${text(secs[i].skdd)}"><b>${clash?'冲突 · ':''}${esc(base.courses[i].name)}</b><span>${text(secs[i].jsxm)}${week?'':' · '+weekText(ws)}</span></div>`).join('')}</td>`;
+        const value=signature(group);if(value===signature(cells.get(`${d}:${p-1}`)))continue;
+        let last=p;while(signature(cells.get(`${d}:${last+1}`))===value)last++;
+        const courseIds=new Set([...group.values()].map(e=>e.i));
+        const blocks=[...group.values()].map(({i,v,sec,ws})=>{
+          const clash=courseIds.size>1;
+          return `<div class="block ${clash?'clash':''}" style="--color:${palette[i%palette.length]}" title="${text(sec.skdd)}"><b>${clash?'冲突 · ':''}${esc(base.courses[i].name)}${v>0?' · 志愿'+(v+1):''}</b><span>${text(sec.jsxm)}${week?'':' · '+weekText(ws)}</span></div>`;
+        }).join('');
+        body+=`<td rowspan="${last-p+1}">${blocks}</td>`;
       }
       body+='</tr>';
     }
-    return `<div class="board"><h3>方案 ${index+1} · 综合 ${fmt(plan.total,2)} 分　<span class="sub">加权选中率 ${chanceText(plan.chance)} · 早八 ${plan.early8} · 早十 ${plan.early10} · 评分 ${fmt(plan.score)} · 换班 ${plan.changes}</span></h3><div class="scroll"><table class="calendar"><thead><tr><th>节</th>${[...days.slice(1,nday+1)].map(d=>`<th>周${d}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div></div>`;
+    const total=lists.reduce((n,list)=>n+list.length,0);
+    return `<div class="board"><h3>方案 ${index+1} · 综合 ${fmt(plan.total,2)} 分　<span class="sub">加权选中率 ${chanceText(plan.chance)} · 早八 ${fmtCount(plan.early8)} · 早十 ${fmtCount(plan.early10)} · 评分 ${fmt(plan.score)} · 换班 ${plan.changes} · 共 ${total} 个志愿</span></h3><div class="scroll"><table class="calendar"><thead><tr><th>节</th>${[...days.slice(1,nday+1)].map(d=>`<th>周${d}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div></div>`;
   }
-  function riskCell(plan,c,s){
-    const {value,heat,note}=chance(c,s);
+  function riskCell(plan,c,secs){
+    const comparable=covered(c);
+    const outcome=comparable?PlannerSolver.combineChances(secs.map(s=>chance(c,s).value)):{chance:null};
     const share=plan.score===null?1:(base.settings.share??50)/100;
-    const loss=covered(c)&&plan.chanceWeight?100*share*weight(c)/plan.chanceWeight*(1-value):null;
-    return `<td class="chance-cell" title="${esc(note)}"><b class="${value!==null&&value<0.5?'risk':'success'}">${chanceText(value)}</b>${heatTag(heat)}${s.override!=null?' · 手填':''}<small>预期 ${weight(c)} · ${loss===null?'不计概率':loss===0?'不扣分':`风险 −${fmt(loss,2)} 分`}</small></td>`;
+    const loss=comparable&&plan.chanceWeight&&outcome.chance!==null?100*share*weight(c)/plan.chanceWeight*(1-outcome.chance):null;
+    const detail=secs.map((s,k)=>{
+      const {value,heat,note}=chance(c,s);
+      return `<div class="volLine" title="${esc(note)}"><span class="volLabel">志愿${k+1}</span><b class="${value!==null&&value<0.5?'risk':'success'}">${chanceText(value)}</b>${heatTag(heat)}${s.override!=null?' · 手填':''}</div>`;
+    }).join('');
+    return `<td class="chance-cell"><b class="${outcome.chance!==null&&outcome.chance<0.5?'risk':'success'}">总 ${chanceText(outcome.chance)}</b><small>预期 ${weight(c)} · ${loss===null?'不计概率':loss===0?'不扣分':`风险 −${fmt(loss,2)} 分`}</small>${detail}</td>`;
   }
   function details(plan){
-    const secs=selected(plan);
-    const rows=secs.map((s,i)=>{
-      const c=base.courses[i],kept=c.selected.includes(s.xkkh),action=!c.selected.length?'新增':kept?c.selected.length>1?'已有志愿':'不变':'换班';
-      const original=c.selected.map(id=>esc(short(id))).join(' / ');
-      return `<tr><td><b>${esc(c.name)}</b><br><span class="sub">${esc(c.code)} · ${c.credit} 学分</span></td><td>${text(s.jsxm)}<br><span class="sub">班均 ${fmt(s.score_avg_trusted,2)}${s.trusted_missing?' · 缺评 '+s.trusted_missing:''}</span></td>${riskCell(plan,c,s)}<td>${text(s.xxq)} ${text(s.sksj)}<br><span class="sub">${text(s.skdd)}</span></td><td><span class="${kept?'':'swap'}">${action}</span><br><span class="id" title="${esc(s.xkkh)}">${original&&!kept?original+' → ':''}${esc(short(s.xkkh))}</span></td><td><button data-locate="${i}">定位推荐班</button></td></tr>`;
+    const lists=planSections(plan);
+    const rows=lists.map((secs,i)=>{
+      const c=base.courses[i],primary=secs[0],kept=c.selected.includes(primary.xkkh);
+      const action=!c.selected.length?'新增':kept?c.selected.length>1?'已有志愿':'不变':'换班';
+      const original=c.selected.length?`<br><span class="sub">现在：${c.selected.map(id=>esc(short(id))).join(' / ')}</span>`:'';
+      const teachers=secs.map((s,k)=>`<div class="volLine"><span class="volLabel">志愿${k+1}</span>${text(s.jsxm)}<br><span class="sub">班均 ${fmt(s.score_avg_trusted,2)}${s.trusted_missing?' · 缺评 '+s.trusted_missing:''}</span></div>`).join('');
+      const times=secs.map((s,k)=>`<div class="volLine"><span class="volLabel">志愿${k+1}</span>${text(s.xxq)} ${text(s.sksj)}<br><span class="sub">${text(s.skdd)}</span></div>`).join('');
+      const ids=secs.map((s,k)=>`<div class="volLine"><span class="volLabel">${k+1}</span><span class="id" title="${esc(s.xkkh)}">${esc(short(s.xkkh))}</span></div>`).join('');
+      const locate=secs.map((s,k)=>`<button data-locate="${i}" data-id="${esc(s.xkkh)}">定位志愿${k+1}</button>`).join('');
+      return `<tr><td><b>${esc(c.name)}</b><br><span class="sub">${esc(c.code)} · ${c.credit} 学分 · 预期 ${weight(c)}</span></td><td>${teachers}</td>${riskCell(plan,c,secs)}<td>${times}</td><td><span class="${kept?'':'swap'}">${action}</span>${original}${ids}</td><td class="locateCell">${locate}</td></tr>`;
     });
-    return `<h2>方案 ${current+1} · 选择与变更</h2><p>只定位教务原生按钮。请先核对余量、资格、志愿和考试安排，换班前不要盲目退选。</p><div class="board scroll"><table><thead><tr><th>课程</th><th>教师与评分</th><th>选中率估算 / 风险</th><th>时间与地点</th><th>变更 / 班号</th><th>教务页</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>`;
+    return `<h2>方案 ${current+1} · 选择与变更</h2><p>每门课列出 1–3 个志愿（按默认顺序编号）。只定位教务原生按钮；请在教务里核对余量、资格与志愿顺序，换班前不要盲目退选。</p><div class="board scroll"><table><thead><tr><th>课程</th><th>教师与评分</th><th>选中率估算 / 风险</th><th>时间与地点</th><th>变更 / 班号</th><th>教务页</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>`;
   }
   function display(){
     if(!wide)view(true);
     const plans=result.plans,plan=plans[current],compare=pinned>=0&&pinned!==current;
     const temp=worker||aborted;
     $('overview').innerHTML=`<h2>${temp?'暂定结果':plan.iou?'最小冲突':'零冲突'} · ${result.count} 套</h2><p>总 IoU ${pct(plan.iou)}　展示前 ${plans.length} 套</p>`;
-    $('list').innerHTML=plans.map((p,i)=>`<button data-index="${i}" class="option ${i===current?'selected':''} ${pinned===i?'pinned':''}"><span class="row"><b>${pinned===i?'对照 ':''}方案 ${i+1}</b><strong>${fmt(p.total,2)} 分</strong></span><span class="probLine">加权选中率 ${chanceText(p.chance)} · 评分 ${fmt(p.score,2)}</span><span class="sub">早八 ${p.early8} · 早十 ${p.early10} · 缺评 ${p.missing} · 换 ${p.changes}</span></button>`).join('');
+    $('list').innerHTML=plans.map((p,i)=>`<button data-index="${i}" class="option ${i===current?'selected':''} ${pinned===i?'pinned':''}"><span class="row"><b>${pinned===i?'对照 ':''}方案 ${i+1}</b><strong>${fmt(p.total,2)} 分</strong></span><span class="probLine">加权选中率 ${chanceText(p.chance)} · 评分 ${fmt(p.score,2)}</span><span class="sub">早八期望 ${fmtCount(p.early8)} · 早十期望 ${fmtCount(p.early10)} · 缺评期望 ${fmtCount(p.missing)} · 换 ${p.changes}</span></button>`).join('');
     $('pick').innerHTML=`<h2>${compare?`方案 ${pinned+1} 与 `:''}方案 ${current+1}</h2><select id="week" aria-label="教学周"><option value="0">全学期</option>${Array.from({length:base.weeks},(_,i)=>`<option ${week===i+1?'selected':''} value="${i+1}">第 ${i+1} 周</option>`).join('')}</select><button id="pin" ${temp?'disabled':''}>${pinned>=0?'取消对照':'设为对照'}</button>`;
     const messages=[];
     const excluded=base.courses.filter(c=>!covered(c));
     if(excluded.length)messages.push(`<div class="warn">${excluded.map(c=>esc(c.name)).join('、')}：有候选班缺少可靠概率，整门暂不参与选中率比较。可手填概率或锁定其他班。</div>`);
-    const zero=selected(plan).filter((s,i)=>chance(base.courses[i],s).value===0).map(s=>s.xkkh);
-    if(zero.length)messages.push(`<div class="warn">当前方案含估算选中率为 0 的班次（${zero.map(esc).join('、')}）。如非已落实，请谨慎填报，可锁定其他班或手填实际概率。</div>`);
-    if(plan.chance!==null)messages.push(`<div class="note">选中率按心理预期加权，不代表全部选上的概率。${plan.score===null?'仅按选中率计分。':`综合分：评分 ${100-(base.settings.share??50)}% + 选中率 ${base.settings.share??50}%。`} 仅供参考。</div>`);
+    const zero=[];
+    planSections(plan).forEach((secs,i)=>secs.forEach(s=>{if(chance(base.courses[i],s).value===0)zero.push(s.xkkh)}));
+    if(zero.length)messages.push(`<div class="warn">当前方案含估算选中率为 0 的志愿班次（${zero.map(esc).join('、')}）。如非已落实，请谨慎填报，可锁定其他班或手填实际概率。</div>`);
+    messages.push(`<div class="note">每门课自动选 1–3 个志愿（默认按评分/选中率排序）；总选中率按各志愿独立兜底近似，教师分按各志愿被录取概率加权（贝叶斯全概率），不代表官方规则。${plan.score===null?'仅按选中率计分。':`综合分：评分 ${100-(base.settings.share??50)}% + 选中率 ${base.settings.share??50}%。`}</div>`);
     if(temp)messages.push('<div class="warn">搜索未完成，课表和排名仅为暂定。</div>');
     if(!base.ratings)messages.push('<div class="note">未启用查老师，本次不比较评分和缺评数量。可在预备篮中开启。</div>');
     if(base.hidden.length||base.syncError||base.courses.some(c=>c.warning))messages.push('<div class="warn">存在忽略的已选课、同步失败或班次不全。结果仅针对当前候选。</div>');
@@ -261,6 +280,6 @@
     if(rank!=null){const order=ranking(),i=+rank,j=i+Number(d);[order[i],order[j]]=[order[j],order[i]];configure({order})}
     if(index!=null){current=+index;display();document.querySelector('article').scrollTop=0}
     if(b.id==='pin'){pinned=pinned>=0?-1:current;display()}
-    if(locate!=null)send('locate',{code:base.courses[locate].code,id:result.plans[current].ids[locate]});
+    if(locate!=null)send('locate',{code:base.courses[+locate].code,id:b.dataset.id});
   });
 })();

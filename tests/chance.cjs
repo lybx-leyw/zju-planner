@@ -54,6 +54,60 @@ test('缺失概率按整门排除，锁定有效班后恢复；无查老师也�
 });
 test('用户可以调节评分与成功率的取舍；保留精确 Top K',()=>{
  const a=make('A','一',1,20,10);a.sections.push(make('A2','二',1,100,6).sections[0]);
- const top=share=>solve({courses:[a],limit:1,share}).plans[0];
+ const b=make('B','二',1,100,8);b.sections.push(make('B2','一',1,100,8).sections[0]);
+ const top=share=>solve({courses:[a,b],limit:1,share}).plans[0];
  assert.equal(top(0).ids[0],'A');assert.equal(top(50).ids[0],'A2');assert.equal(top(100).ids[0],'A2');
+});
+test('三志愿独立兜底与贝叶斯全概率：总概率 1−∏(1−p)，评分按录取概率加权',()=>{
+ const course={code:'M',credit:1,sections:[
+  {xkkh:'s3',sksj:'周三第5,6节',override:20,score_avg_trusted:3},
+  {xkkh:'s2',sksj:'周二第5,6节',override:40,score_avg_trusted:6},
+  {xkkh:'s1',sksj:'周一第5,6节',override:50,score_avg_trusted:9}
+ ]};
+ const result=solve({courses:[course],limit:10,share:50});
+ assert.equal(result.count,7);
+ const p=result.plans[0];
+ assert.deepEqual(p.volunteers,[['s1','s2','s3']]);
+ const q=[.5,.5*.4,.5*.6*.2];
+ const P=q.reduce((a,b)=>a+b,0);
+ const R=(9*q[0]+6*q[1]+3*q[2])/P;
+ near(P,.76);near(p.chance,P);near(p.score,R);near(p.total,.5*R*10+.5*P*100);
+});
+test('最多三个志愿：4 个候选班只组合出 1–3 个志愿，共 14 套集合',()=>{
+ const course={code:'M',credit:1,sections:['一','二','三','四'].map((day,i)=>({
+  xkkh:'s'+i,sksj:`周${day}第5,6节`,override:50,score_avg_trusted:8
+ }))};
+ const result=solve({courses:[course],limit:50});
+ assert.equal(result.count,14);
+ assert.equal(result.plans[0].volunteers[0].length,3);
+ assert.ok(result.plans.every(p=>p.volunteers[0].length<=3));
+});
+test('同门课志愿可时间重叠；跨课程任意两志愿重叠才算冲突',()=>{
+ const a={code:'A',credit:1,sections:[
+  {xkkh:'a1',sksj:'周一第1,2节',override:50,score_avg_trusted:8},
+  {xkkh:'a2',sksj:'周一第1,2节',override:50,score_avg_trusted:8}
+ ]};
+ const b=make('B','二',1,100,8);
+ const result=solve({courses:[a,b],limit:10});
+ assert.equal(result.count,3);
+ assert.equal(result.plans[0].iou,0);
+ const multi=result.plans.find(p=>p.volunteers[0].length===2);
+ assert.deepEqual(multi.volunteers[0],['a1','a2']);
+ assert.equal(multi.iou,0);
+ assert.deepEqual(multi.conflicts,[]);
+});
+test('不同课程无法零冲突时，最小 IoU 降级方案每门只保留一个志愿',()=>{
+ const a={code:'A',credit:1,sections:[
+  {xkkh:'a1',sksj:'周一第1,2节',override:50,score_avg_trusted:8},
+  {xkkh:'a2',sksj:'周一第1,2节',override:50,score_avg_trusted:7}
+ ]};
+ const b={code:'B',credit:1,selected:['b1'],sections:[
+  {xkkh:'b1',sksj:'周一第1,2节',override:100,score_avg_trusted:8}
+ ]};
+ const result=solve({courses:[a,b],limit:10});
+ assert.equal(result.count,2);
+ assert.ok(result.plans.every(p=>p.iou===1));
+ assert.ok(result.plans.every(p=>p.volunteers.every(v=>v.length===1)));
+ assert.equal(result.plans[0].conflicts.length,1);
+ assert.equal(result.plans[0].conflicts[0].pairs.length,1);
 });

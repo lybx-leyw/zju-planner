@@ -142,12 +142,13 @@ const b2 = section('b2', '周二第1,2节', '春夏', 9, 0);
 const courseA = course('A', 3, ['a1'], [], [a1, a2]);
 const courseB = course('B', 2, ['b1'], [], [b1, b2]);
 
-test('solve: exact minimal IoU, count, topK order, score/missing/changes', () => {
+test('solve: zero-conflict plans include up to 3 volunteers; count, topK, score/missing/changes', () => {
   const result = solve({ courses: [courseA, courseB], limit: 2, weeks: 2 });
-  assert.equal(result.count, 3);
+  assert.equal(result.count, 5);
   assert.equal(result.plans.length, 2);
   assert.deepEqual(result.plans[0].ids, ['a2', 'b2']);
-  assert.deepEqual(result.plans[1].ids, ['a2', 'b1']);
+  assert.deepEqual(result.plans[0].volunteers, [['a2'], ['b2']]);
+  assert.deepEqual(result.plans[1].volunteers, [['a2'], ['b2', 'b1']]);
   const p0 = result.plans[0];
   assert.equal(p0.iou, 0);
   assert.equal(p0.early8, 1);
@@ -157,26 +158,33 @@ test('solve: exact minimal IoU, count, topK order, score/missing/changes', () =>
   assert.equal(p0.changes, 2);
   assert.deepEqual(p0.conflicts, []);
   const p1 = result.plans[1];
-  close(p1.score, 3.4, 1e-12);
-  assert.equal(p1.missing, 2);
-  assert.equal(p1.changes, 1);
+  close(p1.score, 5, 1e-12);
+  assert.equal(p1.early8, 1);
+  assert.equal(p1.early10, 1);
+  close(p1.missing, 1, 1e-12);
+  assert.equal(p1.changes, 2);
 
   const byScore = solve({ courses: [courseA, courseB], order: ['score', 'early8', 'missing', 'early10', 'changes'], limit: 3, weeks: 2 });
-  assert.equal(byScore.count, 3);
-  assert.deepEqual(byScore.plans.map(p => p.ids), [['a1', 'b2'], ['a2', 'b2'], ['a2', 'b1']]);
+  assert.equal(byScore.count, 5);
+  assert.deepEqual(byScore.plans.map(p => p.volunteers), [
+    [['a1'], ['b2']],
+    [['a1', 'a2'], ['b2']],
+    [['a2'], ['b2']]
+  ]);
   close(byScore.plans[0].score, 9.6, 1e-12);
-  close(byScore.plans[1].score, 6.6, 1e-12);
-  close(byScore.plans[2].score, 3.4, 1e-12);
+  close(byScore.plans[1].score, 8.1, 1e-12);
+  close(byScore.plans[2].score, 6.6, 1e-12);
   assert.equal(byScore.plans[0].early8, 2);
+  close(byScore.plans[1].early8, 1.5, 1e-12);
 });
 
 test('solve: limit only trims output, not count', () => {
   const result = solve({ courses: [courseA, courseB], limit: 1, weeks: 2 });
-  assert.equal(result.count, 3);
+  assert.equal(result.count, 5);
   assert.equal(result.plans.length, 1);
-  assert.deepEqual(result.plans[0].ids, ['a2', 'b2']);
+  assert.deepEqual(result.plans[0].volunteers, [['a2'], ['b2']]);
   const zero = solve({ courses: [courseA, courseB], limit: 0, weeks: 2 });
-  assert.equal(zero.count, 3);
+  assert.equal(zero.count, 5);
   assert.equal(zero.plans.length, 0);
 });
 
@@ -194,13 +202,18 @@ test('solve: locks restrict to the specified section set', () => {
   close(plan.score, 6.4, 1e-12);
   assert.equal(plan.missing, 3);
   assert.equal(plan.changes, 0);
-  assert.deepEqual(plan.conflicts, [{ a: 0, b: 1, slots: ['1:1:1', '1:1:2', '2:1:1', '2:1:2'] }]);
+  assert.deepEqual(plan.conflicts, [{
+    a: 0,
+    b: 1,
+    slots: ['1:1:1', '1:1:2', '2:1:1', '2:1:2'],
+    pairs: [{ va: 0, vb: 0, slots: ['1:1:1', '1:1:2', '2:1:1', '2:1:2'] }]
+  }]);
 });
 
 test('solve: changes uses membership in selected, and new courses are not changes', () => {
   const multiA = course('A', 3, ['a1', 'a2'], [], [a1, a2]);
   const result = solve({ courses: [multiA, courseB], limit: 3, weeks: 2 });
-  assert.equal(result.count, 3);
+  assert.equal(result.count, 5);
   assert.deepEqual(result.plans[0].ids, ['a2', 'b2']);
   assert.equal(result.plans[0].changes, 1);
   const added = course('C', 1, [], [], [section('c1', '周三第1,2节', '春夏', 8, 0)]);

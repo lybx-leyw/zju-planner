@@ -61,8 +61,12 @@ const html=`<!doctype html><meta charset="utf-8"><style>body{font:14px sans-seri
   await manual.fill('');await manual.press('Enter');await page.locator('.zbp-chance').filter({hasText:'20%'}).waitFor();
   await page.screenshot({path:path.join(__dirname,'basket.png')});
   await f.locator('#run').click();await f.locator('#list .option').first().waitFor();
-  assert.match(await f.locator('#overview').innerText(),/零冲突 · 6 套/);
+  assert.match(await f.locator('#overview').innerText(),/零冲突 · 15 套/);
   await f.locator('#pin').click();await f.locator('[data-index="1"]').click();assert.equal(await f.locator('.calendar').count(),2);
+  assert.match(await f.locator('#tables .board h3').last().innerText(),/共 5 个志愿/);
+  assert.match(await f.locator('#changes').innerText(),/志愿2/);
+  assert.equal(await f.locator('#changes [data-locate]').count(),5);
+  assert.match(await f.locator('#tables').innerText(),/志愿2/);
   await f.locator('#week').selectOption('2');await f.locator('#pin').click();await f.locator('#week').selectOption('0');
   await page.screenshot({path:path.join(__dirname,'schedule.png')});
   await f.locator('#back').click();await f.locator('#c-MAT201 [data-lock]').first().check();
@@ -86,7 +90,7 @@ const html=`<!doctype html><meta charset="utf-8"><style>body{font:14px sans-seri
   await page.locator('.zbp-add[data-code=XYZ999]').waitFor();
   assert.match(await page.locator('.zbp-add[data-code=XYZ999]').innerText(),/加入预备篮/);
   assert.deepEqual(errors,[]);assert(log.every(x=>x===base+'Choosed.html'||x===base+'JxbList.html'));
-  console.log('PASS MV3 · import/PE dedup, add, 6 feasible plans, compare, week, locks, min IoU, locate, reload, ordering; requests:',log.length);
+  console.log('PASS MV3 · import/PE dedup, add, 15 zero-conflict plans (1–3 volunteers), compare, week, locks, min IoU, locate, reload, ordering; requests:',log.length);
  }catch(e){const page=ctx.pages().at(-1);console.error('Captured errors',errors,'frames',page.frames().map(f=>f.url()));for(const f of page.frames())console.error((await f.locator('body').innerText({timeout:1000}).catch(()=>'' )).slice(-400));throw e}
  finally{await ctx.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

@@ -142,6 +142,10 @@ th{color:#555;font-size:12px;font-weight:600;background:#f5f5f5}
 .option .probLine{display:block;font-size:12px;color:var(--green);padding-top:4px}
 .chance-cell{white-space:nowrap}
 .chance-cell small{display:block;color:var(--mute)}
+.volLine{margin-top:4px;padding-top:4px;border-top:1px dashed var(--line2)}
+.volLine:first-child{margin-top:0;padding-top:0;border-top:0}
+.volLabel{display:inline-block;font-size:10px;line-height:1.5;color:#31708f;background:#d9edf7;border-radius:2px;padding:0 4px;margin-right:4px;white-space:nowrap}
+.locateCell button{display:block;margin:2px 0;white-space:nowrap;font-size:11px;padding:2px 6px}
 .priority input:focus,.chance-row input:focus{outline:2px solid #66afe9;outline-offset:0}
 @media(max-width:1350px){#tables.compare{grid-template-columns:1fr}}
 @media(max-width:800px){#wide{grid-template-columns:100%;grid-template-rows:auto minmax(0,1fr)}aside{max-height:147px;overflow:auto}#overview{padding:5px 12px}#list{display:flex;gap:4px;padding:0 4px;overflow:auto}button.option{min-width:202px}article{padding:0 10px 16px}}

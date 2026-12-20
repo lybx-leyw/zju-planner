@@ -4,6 +4,7 @@
   const DEFAULT_WEEKS = 16;
   const DEFAULT_LIMIT = 50;
   const DEFAULT_ORDER = ['early8', 'total', 'chance', 'score', 'missing', 'early10', 'changes'];
+  const MAX_VOLUNTEERS = 3;
 
   function weight(course) {
     const w = course.expectation;
@@ -358,25 +359,112 @@
     return b - a;
   }
 
+  function compareNumber(a, b) {
+    const delta = a - b;
+    return Math.abs(delta) > 1e-9 ? delta : 0;
+  }
+
+  function combineChances(probs) {
+    const m = probs.length;
+    const equal = () => probs.map(() => 1 / m);
+    if (!m) return { chance: null, weights: [] };
+    if (!probs.every(Number.isFinite)) return { chance: null, weights: equal() };
+    const qs = [];
+    let reach = 1;
+    for (const raw of probs) {
+      const p = Math.max(0, Math.min(1, raw));
+      qs.push(reach * p);
+      reach *= 1 - p;
+    }
+    const chance = qs.reduce((sum, q) => sum + q, 0);
+    return { chance, weights: chance > 0 ? qs.map(q => q / chance) : equal() };
+  }
+
+  function metricsFor(sections, selected) {
+    const { chance, weights } = combineChances(sections.map(section => section.chance));
+    let weightedScore = 0;
+    let scoreWeight = 0;
+    let early8 = 0;
+    let early10 = 0;
+    let missing = 0;
+    for (let i = 0; i < sections.length; i++) {
+      const section = sections[i];
+      const w = weights[i];
+      if (section.score !== null) {
+        weightedScore += section.score * w;
+        scoreWeight += w;
+      }
+      early8 += section.early8 * w;
+      early10 += section.early10 * w;
+      missing += section.missing * w;
+    }
+    return {
+      chance,
+      score: scoreWeight > 0 ? weightedScore / scoreWeight : null,
+      early8,
+      early10,
+      missing,
+      changes: selected.size > 0 && !selected.has(sections[0].xkkh) ? 1 : 0
+    };
+  }
+
+  function volunteerCompare(a, b) {
+    const aRated = a.score !== null;
+    const bRated = b.score !== null;
+    if (aRated !== bRated) return aRated ? -1 : 1;
+    if (aRated && a.score !== b.score) return b.score - a.score;
+    const aKnown = a.chance !== null;
+    const bKnown = b.chance !== null;
+    if (aKnown !== bKnown) return aKnown ? -1 : 1;
+    if (aKnown && a.chance !== b.chance) return b.chance - a.chance;
+    return a.id - b.id;
+  }
+
+  function subsetsOfUpTo(items, maxSize) {
+    const result = [];
+    function walk(start, picked) {
+      if (picked.length) result.push(picked.slice());
+      if (picked.length === maxSize) return;
+      for (let i = start; i < items.length; i++) {
+        picked.push(items[i]);
+        walk(i + 1, picked);
+        picked.pop();
+      }
+    }
+    walk(0, []);
+    return result;
+  }
+
+  function compareIds(a, b) {
+    for (let i = 0; i < Math.max(a.length, b.length); i++) {
+      const x = a[i] || [];
+      const y = b[i] || [];
+      for (let k = 0; k < Math.max(x.length, y.length); k++) {
+        if (k >= x.length) return -1;
+        if (k >= y.length) return 1;
+        if (x[k] !== y[k]) return x[k] < y[k] ? -1 : 1;
+      }
+    }
+    return 0;
+  }
+
   function comparePlans(a, b, order) {
     for (const key of order) {
       let delta = 0;
-      if (key === 'early8') delta = a.early8 - b.early8;
+      if (key === 'early8') delta = compareNumber(a.early8, b.early8);
       else if (key === 'score' || key === 'total' || key === 'chance') delta = compareScore(a[key], b[key]);
-      else if (key === 'missing') delta = a.missing - b.missing;
-      else if (key === 'early10') delta = a.early10 - b.early10;
+      else if (key === 'missing') delta = compareNumber(a.missing, b.missing);
+      else if (key === 'early10') delta = compareNumber(a.early10, b.early10);
       else if (key === 'changes') delta = a.changes - b.changes;
       if (delta) return delta;
     }
-    for (let i = 0; i < a.ids.length; i++) {
-      if (a.ids[i] !== b.ids[i]) return a.ids[i] < b.ids[i] ? -1 : 1;
-    }
-    return 0;
+    return compareIds(a.volunteers, b.volunteers);
   }
 
   function cleanPlan(plan) {
     return {
       ids: plan.ids.slice(),
+      volunteers: plan.volunteers.map(list => list.slice()),
       iou: plan.iou,
       early8: plan.early8,
       early10: plan.early10,
@@ -386,7 +474,12 @@
       chanceWeight: plan.chanceWeight,
       missing: plan.missing,
       changes: plan.changes,
-      conflicts: plan.conflicts.map(c => ({ a: c.a, b: c.b, slots: c.slots.slice() }))
+      conflicts: plan.conflicts.map(c => ({
+        a: c.a,
+        b: c.b,
+        slots: c.slots.slice(),
+        pairs: c.pairs.map(pair => ({ va: pair.va, vb: pair.vb, slots: pair.slots.slice() }))
+      }))
     };
   }
 
@@ -429,12 +522,11 @@
           early10: parsed.early10,
           score: Number.isFinite(raw.score_avg_trusted) ? Number(raw.score_avg_trusted) : null,
           missing: Number.isFinite(Number(raw.trusted_missing)) ? Math.max(0, Number(raw.trusted_missing)) : 0,
-          changes: selected.size > 0 && !selected.has(raw.xkkh) ? 1 : 0,
           weight: importance,
           chance: comparable ? chances[index] : null
         };
       });
-      prepared.push({ inputIndex: i, course, domain });
+      prepared.push({ inputIndex: i, course, domain, selected });
     }
     let id = 0;
     for (const course of prepared) {
@@ -460,9 +552,13 @@
     }
 
     const n = courses.length;
-    const domains = prepared.map(course => course.domain);
+    const singleOptions = prepared.map(course => course.domain.map(section => ({
+      sections: [section],
+      weight: section.weight,
+      ...metricsFor([section], course.selected)
+    })));
     const searchOrder = prepared.map(course => course.inputIndex).sort((a, b) => {
-      const bySize = domains[a].length - domains[b].length;
+      const bySize = singleOptions[a].length - singleOptions[b].length;
       return bySize || a - b;
     });
     const chosen = new Array(n);
@@ -474,6 +570,7 @@
     let bestD = null;
     let bestFloat = 0;
     let count = 0;
+    let zeroFound = false;
     const bestPlans = [];
     let lastProgress = 0;
 
@@ -493,7 +590,7 @@
       return {
         plans: bestPlans.map(record => cleanPlan(record.plan)),
         visited,
-        count: bestN === null ? 0 : count
+        count
       };
     }
 
@@ -505,8 +602,9 @@
       try { progress(snapshot()); } catch (e) {}
     }
 
-    function makePlan() {
+    function makePlan(iou) {
       const ids = new Array(n);
+      const volunteers = new Array(n);
       let early8 = 0;
       let early10 = 0;
       let missing = 0;
@@ -516,33 +614,50 @@
       let chanceSum = 0;
       let chanceWeight = 0;
       for (let i = 0; i < n; i++) {
-        const section = chosen[i];
-        ids[i] = section.xkkh;
-        early8 += section.early8;
-        early10 += section.early10;
-        missing += section.missing;
-        changes += section.changes;
-        if (section.score !== null) {
-          weighted += section.score * section.weight;
-          weightSum += section.weight;
+        const option = chosen[i];
+        const sections = option.sections;
+        ids[i] = sections[0].xkkh;
+        volunteers[i] = sections.map(section => section.xkkh);
+        early8 += option.early8;
+        early10 += option.early10;
+        missing += option.missing;
+        changes += option.changes;
+        const weight = option.weight;
+        if (option.score !== null) {
+          weighted += option.score * weight;
+          weightSum += weight;
         }
-        if (section.chance !== null) {
-          chanceSum += section.chance * section.weight;
-          chanceWeight += section.weight;
+        if (option.chance !== null) {
+          chanceSum += option.chance * weight;
+          chanceWeight += weight;
         }
       }
       const score = weightSum > 0 ? weighted / weightSum : null;
       const chance = chanceWeight > 0 ? chanceSum / chanceWeight : null;
       const total = mix(score, chance, chanceShare(opts.share));
       const conflicts = [];
-      const plan = {ids, iou: bestFloat, early8, early10, score, total, chance, chanceWeight, missing, changes, conflicts};
+      const plan = {ids, volunteers, iou, early8, early10, score, total, chance, chanceWeight, missing, changes, conflicts};
       if (bestPlans.length >= limit && comparePlans(plan, bestPlans[bestPlans.length-1].plan, order) >= 0) return null;
-      if (bestN === 0n) return plan;
-      for (let i = 0; i < n; i++) {
-        for (let j = i + 1; j < n; j++) {
-          const info = pairInfo(chosen[i], chosen[j]);
-          if (info.inter > 0) {
-            conflicts.push({ a: i, b: j, slots: intersectSlots(chosen[i], chosen[j]) });
+      if (iou > 0) {
+        for (let i = 0; i < n; i++) {
+          for (let j = i + 1; j < n; j++) {
+            const pairs = [];
+            const slots = new Set();
+            const left = chosen[i].sections;
+            const right = chosen[j].sections;
+            for (let va = 0; va < left.length; va++) {
+              for (let vb = 0; vb < right.length; vb++) {
+                const info = pairInfo(left[va], right[vb]);
+                if (info.inter > 0) {
+                  const overlap = intersectSlots(left[va], right[vb]);
+                  for (const slot of overlap) slots.add(slot);
+                  pairs.push({ va, vb, slots: overlap });
+                }
+              }
+            }
+            if (pairs.length) {
+              conflicts.push({ a: i, b: j, slots: [...slots].sort(slotLess), pairs });
+            }
           }
         }
       }
@@ -568,21 +683,29 @@
       if (cost !== 0) {
         for (let i = 0; i < n; i++) {
           for (let j = i + 1; j < n; j++) {
-            const info = pairInfo(chosen[i], chosen[j]);
-            if (info.n !== 0n) {
-              const next = addFraction(nValue, dValue, info.n, info.d);
-              nValue = next[0];
-              dValue = next[1];
+            for (const a of chosen[i].sections) {
+              for (const b of chosen[j].sections) {
+                const info = pairInfo(a, b);
+                if (info.n !== 0n) {
+                  const next = addFraction(nValue, dValue, info.n, info.d);
+                  nValue = next[0];
+                  dValue = next[1];
+                }
+              }
             }
           }
         }
+      }
+      if (nValue === 0n) {
+        zeroFound = true;
+        return;
       }
       if (bestN !== null) {
         const cmp = compareFraction(nValue, dValue, bestN, bestD);
         if (cmp > 0) return;
         if (cmp === 0) {
           count++;
-          if (limit > 0) insertPlan(makePlan());
+          if (limit > 0) insertPlan(makePlan(bestFloat));
           return;
         }
       }
@@ -591,10 +714,11 @@
       bestFloat = Number(bestN) / Number(bestD);
       count = 1;
       bestPlans.length = 0;
-      if (limit > 0) insertPlan(makePlan());
+      if (limit > 0) insertPlan(makePlan(bestFloat));
     }
 
     function dfs(level, cost) {
+      if (zeroFound) return;
       visited++;
       if (bestN !== null && cost > bestFloat + EPS) return;
       if ((visited & 4095) === 0) maybeProgress(false);
@@ -604,18 +728,20 @@
       }
       const courseIndex = searchOrder[level];
       const candidates = [];
-      for (const section of domains[courseIndex]) {
+      for (const option of singleOptions[courseIndex]) {
+        const section = option.sections[0];
         let increment = 0;
         for (const previous of chosenInOrder) increment += pairInfo(previous, section).iou;
         const nextCost = cost + increment;
         if (bestN === null || nextCost <= bestFloat + EPS) {
-          candidates.push({ section, increment, cost: nextCost });
+          candidates.push({ option, section, increment, cost: nextCost });
         }
       }
       candidates.sort((a, b) => a.increment - b.increment || a.section.id - b.section.id);
       for (const candidate of candidates) {
+        if (zeroFound) return;
         if (bestN !== null && candidate.cost > bestFloat + EPS) continue;
-        chosen[courseIndex] = candidate.section;
+        chosen[courseIndex] = candidate.option;
         chosenInOrder.push(candidate.section);
         dfs(level + 1, candidate.cost);
         chosenInOrder.pop();
@@ -625,9 +751,61 @@
 
     maybeProgress(true);
     dfs(0, 0);
+    if (!zeroFound) {
+      maybeProgress(true);
+      return snapshot();
+    }
+
+    visited = 0;
+    count = 0;
+    bestPlans.length = 0;
+    const slotBits = new Map();
+    function maskOf(section) {
+      if (section._mask !== undefined) return section._mask;
+      let mask = 0n;
+      for (const slot of section.slots) {
+        let bit = slotBits.get(slot);
+        if (bit === undefined) {
+          bit = 1n << BigInt(slotBits.size);
+          slotBits.set(slot, bit);
+        }
+        mask |= bit;
+      }
+      section._mask = mask;
+      return mask;
+    }
+    const optionSets = prepared.map(course => {
+      return subsetsOfUpTo(course.domain, MAX_VOLUNTEERS).map(combo => {
+        const ordered = combo.slice().sort(volunteerCompare);
+        let mask = 0n;
+        for (const section of combo) mask |= maskOf(section);
+        return { sections: ordered, mask, weight: ordered[0].weight, ...metricsFor(ordered, course.selected) };
+      });
+    });
+    const zeroOrder = prepared.map(course => course.inputIndex).sort((a, b) => {
+      return optionSets[a].length - optionSets[b].length || a - b;
+    });
+    function dfsZero(level, usedMask) {
+      visited++;
+      if ((visited & 4095) === 0) maybeProgress(false);
+      if (level === zeroOrder.length) {
+        count++;
+        if (limit > 0) insertPlan(makePlan(0));
+        return;
+      }
+      const courseIndex = zeroOrder[level];
+      for (const option of optionSets[courseIndex]) {
+        if ((option.mask & usedMask) !== 0n) continue;
+        chosen[courseIndex] = option;
+        dfsZero(level + 1, usedMask | option.mask);
+        chosen[courseIndex] = undefined;
+      }
+    }
+    maybeProgress(true);
+    dfsZero(0, 0n);
     maybeProgress(true);
     return snapshot();
   }
 
-  root.PlannerSolver = { solve, parse, weight, estimate };
+  root.PlannerSolver = { solve, parse, weight, estimate, combineChances };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -18,7 +18,7 @@
     <div class="inset">
       <label for="share"><b>综合分构成</b></label>
       <div class="row blend"><span id="gradeLabel"></span><input id="share" type="range" min="0" max="100" step="5" value="50" aria-label="选中率占综合分的百分比"><span id="chanceLabel"></span></div>
-      <p>每门课默认按学分加权。选中率按余量与全部待定人数估算，拟报名再加自己。不是官方概率；已落实的班可手填 100%。冷热三档参考 MOTIS：≤33% 热门，≥67% 冷门。</p>
+      <p>每门课自动选 1–3 个志愿（可不满 3 个）；同门课志愿可时间重叠，不同课所有志愿不能重叠。每门课默认按学分加权。选中率按余量与全部待定人数估算，拟报名再加自己；不是官方概率，已落实的班可手填 100%。冷热三档参考 MOTIS：≤33% 热门，≥67% 冷门。</p>
       <p>先最小化总 IoU，再按以下顺序比较。点击箭头调整。</p>
       <div id="rank"></div>
       <div class="fields"><label>保留方案数 <input id="limit" type="number" min="1" max="500" value="50"></label><label>学期周数 <input id="weeks" type="number" min="2" max="40" value="16"></label></div>
