@@ -171,9 +171,9 @@
         const group=cells.get(`${d}:${p}`);if(!group){body+='<td></td>';continue}
         const value=signature(group);if(value===signature(cells.get(`${d}:${p-1}`)))continue;
         let last=p;while(signature(cells.get(`${d}:${last+1}`))===value)last++;
-        const courseIds=new Set([...group.values()].map(e=>e.i));
-        const blocks=[...group.values()].map(({i,v,sec,ws})=>{
-          const clash=courseIds.size>1;
+        const entries=[...group.values()];
+        const blocks=entries.map(({i,v,sec,ws})=>{
+          const clash=entries.some(other=>other.i!==i&&other.ws.some(w=>ws.includes(w)));
           return `<div class="block ${clash?'clash':''}" style="--color:${palette[i%palette.length]}" title="${text(sec.skdd)}"><b>${clash?'冲突 · ':''}${esc(base.courses[i].name)}${v>0?' · 志愿'+(v+1):''}</b><span>${text(sec.jsxm)}${week?'':' · '+weekText(ws)}</span></div>`;
         }).join('');
         body+=`<td rowspan="${last-p+1}">${blocks}</td>`;

@@ -72,6 +72,8 @@ node tests/solver.cjs
 node --test tests/chance.cjs tests/ratings.cjs
 # 浏览器交互测试（隔离 Chromium，模拟教务页面与合成评分）
 node tests/browser.cjs
+# 单双周不相交时段不标冲突的回归测试
+node tests/odd-even.cjs
 ```
 
 浏览器测试优先使用环境变量 `TEST_CHROMIUM` 指定的可执行文件，否则尝试 Windows 上的 Playwright Chromium 缓存路径，最后回退 Playwright 自带路径。
